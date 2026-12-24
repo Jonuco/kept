@@ -237,6 +237,7 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
   private lastMasonrySignature = ''
   private masonrySignatureToken = 0
   private masonryQueued = false
+  private pendingMasonryAfterModalClose = false
   private packedNoteWidth = 0
   private cardLayoutAnimationUntil = 0
   private cardLayoutAnimationTimer?: ReturnType<typeof setTimeout>
@@ -990,6 +991,10 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   scheduleBuildMasonry(force = false) {
+    if (this.modalContainer?.nativeElement.style.display === 'block') {
+      this.pendingMasonryAfterModalClose = true
+      return
+    }
     if (!force) {
       const signature = this.masonrySignature()
       if (signature === this.lastMasonrySignature) return
@@ -1329,6 +1334,10 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
       this.openImagePickerOnModal = false
       this.modal.nativeElement.removeAttribute('style')
       this.restoreModalScrollPosition()
+      if (this.pendingMasonryAfterModalClose) {
+        this.pendingMasonryAfterModalClose = false
+        this.scheduleBuildMasonry(true)
+      }
       this.scheduleIPadMasonrySettle()
       this.schedulePostModalPaginationCheck()
       this.suppressScrollPagination()

@@ -629,7 +629,6 @@ export class NotesService {
         `update note ${id}`
       );
       this.offlineSync.clearConnectionDegraded();
-      this.mergeNoteIntoList({ ...object, id });
       this.scheduleIosReminderRefresh(id);
     } catch (error) {
       this.suppressedRealtimeReloads.delete(id);
@@ -699,7 +698,6 @@ export class NotesService {
         `update note fields ${id}`
       );
       this.offlineSync.clearConnectionDegraded();
-      this.mergeNoteIntoList({ ...object, id } as NoteI);
       this.scheduleIosReminderRefresh(id);
     } catch (error) {
       this.suppressedRealtimeReloads.delete(id);

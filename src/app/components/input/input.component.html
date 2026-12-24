@@ -872,7 +872,7 @@
 <!--* note template -->
 <ng-template #noteTemplate>
   @if (!isEditing && !isCbox.value) {
-  <div [hidden]="noteBody.innerHTML.length" class="note-body ph">{{ 'input.take_a_note' | translate }}</div>
+  <div [hidden]="noteBodyHasContent" class="note-body ph">{{ 'input.take_a_note' | translate }}</div>
   }
   <div #noteBody appCodeBlocks="editor" (codeEditStart)="beginCodeEdit()" (codeEdited)="finishCodeEdit(noteBody)" (keydown)="codeShortcut($event)" (input)="onNoteBodyInput(noteBody)" (paste)="pasteEvent($event)" (focus)="rememberTextHistoryTarget(noteBody)"
     (click)="onNoteBodyClick($event)" (contextmenu)="downloadInlineImage($event)"
