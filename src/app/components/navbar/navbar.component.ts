@@ -1,6 +1,6 @@
 import { uiText } from 'src/app/i18n/messages';
 import { parseDateSearch } from '../../../../shared/note-search-date';
-import { Component, ElementRef, HostBinding, HostListener, OnInit, ViewChild, ChangeDetectorRef } from '@angular/core';
+import { Component, ElementRef, HostBinding, HostListener, NgZone, OnDestroy, OnInit, ViewChild, ChangeDetectorRef } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from 'src/app/services/auth.service';
 import { SharedService } from 'src/app/services/shared.service';
@@ -19,7 +19,7 @@ import { noteLinksAsIds } from 'src/app/utils/note-link';
     styleUrls: ['./navbar.component.scss'],
     standalone: false
 })
-export class NavbarComponent implements OnInit {
+export class NavbarComponent implements OnInit, OnDestroy {
   logoClickCount = 0;
   logoClickTimer?: any;
   eggDismissTimer?: any;
@@ -39,7 +39,7 @@ export class NavbarComponent implements OnInit {
   wasdIndex = 0;
 
   constructor(public Shared: SharedService, public auth: AuthService, private router: Router, private cdr: ChangeDetectorRef,
-    public offlineSync: OfflineSyncService, public preferences: UserPreferencesService) { }
+    private zone: NgZone, public offlineSync: OfflineSyncService, public preferences: UserPreferencesService) { }
 
   @ViewChild("form23zSaZ") form23zSaZ?: ElementRef<HTMLDivElement>
   @ViewChild("searchInput") searchInput?: ElementRef<HTMLInputElement>
@@ -494,7 +494,6 @@ export class NavbarComponent implements OnInit {
     this.confirmNewPassword = ''
   }
 
-  @HostListener('document:keydown.escape')
   closeAccountOnEscape() {
     const wasOpen = this.isProfileOpen;
     this.closeProfile();
@@ -667,7 +666,24 @@ export class NavbarComponent implements OnInit {
     this.cdr.detectChanges();
   }
 
-  @HostListener('document:keydown', ['$event'])
+  private readonly outsideKeydownHandler = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && this.isProfileOpen) {
+      this.zone.run(() => this.closeAccountOnEscape());
+      return;
+    }
+    this.onKeydown(event);
+  };
+
+  private readonly outsideScrollHandler = () => {
+    const scrolled = window.scrollY > 0;
+    if (scrolled !== this.isScrolled || this.isFiltersOpen) {
+      this.zone.run(() => {
+        this.isScrolled = scrolled;
+        if (this.isFiltersOpen) this.isFiltersOpen = false;
+      });
+    }
+  };
+
   onKeydown(event: KeyboardEvent) {
     if (window.innerWidth < 600) return;
 
@@ -675,7 +691,7 @@ export class NavbarComponent implements OnInit {
     if (event.key === this.konamiCode[this.konamiIndex]) {
       this.konamiIndex++;
       if (this.konamiIndex === this.konamiCode.length) {
-        this.triggerEasterEgg();
+        this.zone.run(() => this.triggerEasterEgg());
         this.konamiIndex = 0;
       }
     } else {
@@ -688,7 +704,7 @@ export class NavbarComponent implements OnInit {
     if (event.key === this.wasdCode[this.wasdIndex]) {
       this.wasdIndex++;
       if (this.wasdIndex === this.wasdCode.length) {
-        this.triggerEasterEgg();
+        this.zone.run(() => this.triggerEasterEgg());
         this.wasdIndex = 0;
       }
     } else {
@@ -698,9 +714,19 @@ export class NavbarComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    // Keep document keydown and window scroll outside NgZone so typing inside
+    // notes does not trigger full-app change detection on every keypress.
+    this.zone.runOutsideAngular(() => {
+      document.addEventListener('keydown', this.outsideKeydownHandler);
+      window.addEventListener('scroll', this.outsideScrollHandler, { passive: true });
+    });
   }
 
-  @HostListener('window:scroll')
+  ngOnDestroy(): void {
+    document.removeEventListener('keydown', this.outsideKeydownHandler);
+    window.removeEventListener('scroll', this.outsideScrollHandler);
+  }
+
   onWindowScroll() {
     this.isScrolled = window.scrollY > 0
     if (this.isFiltersOpen) this.isFiltersOpen = false

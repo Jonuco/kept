@@ -2786,7 +2786,9 @@ export class InputComponent implements OnInit {
 
   onCboxInput(id: number, el?: HTMLDivElement) {
     if (!this.checkBoxes.some(candidate => candidate.id === id)) return
-    if (el) this.cboxSuggestionDraftValues.set(id, el.innerHTML)
+    if (el && this.activeCboxSuggestionRowId === id && this.cboxSuggestionEligibleIds.has(id)) {
+      this.cboxSuggestionDraftValues.set(id, el.innerHTML)
+    }
     this.dismissedCboxSuggestionIds.delete(id)
     this.lastCboxTextInputAt = Date.now()
     this.cboxTextDirty = true
@@ -2940,21 +2942,22 @@ export class InputComponent implements OnInit {
     }
   }
 
-  cboxBeforeInput(event: InputEvent, id: number) {
+  cboxBeforeInput(event: InputEvent, id: number, targetEl?: HTMLDivElement) {
     // Mobile keyboards may send beforeinput without a usable keydown.
     if (event.isComposing) return
+    const target = targetEl || (event.currentTarget as HTMLDivElement)
     if (['deleteContentBackward', 'deleteContentForward'].includes(event.inputType)
-      && this.removeEmptyChecklistFrom(event.currentTarget as HTMLDivElement)) {
+      && this.removeEmptyChecklistFrom(target)) {
       event.preventDefault()
       return
     }
     if (event.inputType === 'deleteContentBackward') {
-      if (this.joinCboxAtStart(id, event.currentTarget as HTMLDivElement)) event.preventDefault()
+      if (this.joinCboxAtStart(id, target)) event.preventDefault()
       return
     }
     if (!['insertParagraph', 'insertLineBreak'].includes(event.inputType)) return
     event.preventDefault()
-    this.splitCboxAtSelection(id, event.currentTarget as HTMLDivElement)
+    this.splitCboxAtSelection(id, target)
   }
 
   private visibleCboxInputs(listId?: string) {
@@ -4044,8 +4047,6 @@ export class InputComponent implements OnInit {
   // the event handled, so a handled event is left alone. These must not be a
   // plain 'keydown' listener: Angular keeps one host listener per event name,
   // so a second one would replace checklistModeHistoryKeyDown.
-  @HostListener('keydown.control.enter', ['$event'])
-  @HostListener('keydown.meta.enter', ['$event'])
   saveAndStartNextNoteKeyDown(keyEvent: Event) {
     const event = keyEvent as KeyboardEvent
     if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return
@@ -4065,7 +4066,6 @@ export class InputComponent implements OnInit {
     this.Shared.widgetCreateRequested.next({ requestId: createUuid(), type: 'plain' })
   }
 
-  @HostListener('keydown', ['$event'])
   checklistModeHistoryKeyDown(event: KeyboardEvent) {
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return
     if (!(event.target instanceof HTMLElement) || !(event.target.isContentEditable || event.target.matches('.kept-code-input'))) return
@@ -5797,9 +5797,89 @@ export class InputComponent implements OnInit {
 
   //?  -----------------------------------------------------------
   // cuz we don't have the spread operator in the template, we need to do this : 
+  private readonly editorInputHandler = (event: Event) => {
+    const target = event.target as HTMLElement | null
+    if (!target) return
+    if (target === this.noteTitle?.nativeElement) {
+      const prevStarter = this.mobileNewNoteStarterDismissed
+      const prevLen = !!this.inputLength.value.title
+      this.onNoteTitleInput()
+      const nextLen = !!this.inputLength.value.title
+      // Only re-enter Angular when placeholder visibility or starter state flips.
+      if (prevStarter !== this.mobileNewNoteStarterDismissed || prevLen !== nextLen || nextLen === false || this.noteTitle.nativeElement.textContent!.length <= 2) {
+        this.zone.run(() => this.cd.markForCheck())
+      }
+      return
+    }
+    const body = target.closest<HTMLDivElement>('.note-body[contenteditable="true"]')
+    if (body && this.noteMain?.nativeElement.contains(body)) {
+      const prevHas = this.noteBodyHasContent
+      const prevStarter = this.mobileNewNoteStarterDismissed
+      const prevLen = !!this.inputLength.value.body
+      this.onNoteBodyInput(body)
+      if (prevHas !== this.noteBodyHasContent || prevStarter !== this.mobileNewNoteStarterDismissed || prevLen !== !!this.inputLength.value.body) {
+        this.zone.run(() => this.cd.markForCheck())
+      }
+      return
+    }
+    const cbox = target.closest<HTMLDivElement>('.cbox-note[data-cbox-id]')
+    if (cbox && this.noteMain?.nativeElement.contains(cbox)) {
+      const id = Number(cbox.dataset['cboxId'])
+      if (!Number.isFinite(id)) return
+      const showSuggestions = this.activeCboxSuggestionRowId === id && this.cboxSuggestionEligibleIds.has(id)
+      this.onCboxInput(id, cbox)
+      if (showSuggestions) this.zone.run(() => this.cd.markForCheck())
+    }
+  }
+
+  private readonly editorKeydownHandler = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      const key = event.key.toLowerCase()
+      if (key === 'enter' && !event.shiftKey && !event.defaultPrevented && !event.isComposing) {
+        this.zone.run(() => this.saveAndStartNextNoteKeyDown(event))
+        return
+      }
+      if (key === 'z') {
+        this.zone.run(() => this.checklistModeHistoryKeyDown(event))
+        return
+      }
+    }
+    const target = event.target as HTMLElement | null
+    if (!target || target.matches('.kept-code-input')) return
+    const key = event.key
+    if (key === 'Tab' || key === 'Enter' || key === 'Backspace' || key === 'Escape') {
+      const body = target.closest<HTMLDivElement>('.note-body[contenteditable="true"]')
+      if (body && this.noteMain?.nativeElement.contains(body)) {
+        this.zone.run(() => this.codeShortcut(event))
+        return
+      }
+    }
+    if (key === 'Escape' || key === 'Tab' || key === 'Enter' || key === 'ArrowUp' || key === 'ArrowDown' || key === 'Backspace' || key === 'Delete') {
+      const cbox = target.closest<HTMLDivElement>('.cbox-note[data-cbox-id]')
+      if (cbox && this.noteMain?.nativeElement.contains(cbox)) {
+        const id = Number(cbox.dataset['cboxId'])
+        if (Number.isFinite(id)) this.zone.run(() => this.cBoxKeyDown(event, id))
+      }
+    }
+  }
+
+  private readonly editorBeforeInputHandler = (event: Event) => {
+    const inputEvent = event as InputEvent
+    if (inputEvent.isComposing) return
+    if (!['deleteContentBackward', 'deleteContentForward', 'insertParagraph', 'insertLineBreak'].includes(inputEvent.inputType)) return
+    const target = inputEvent.target as HTMLElement | null
+    const cbox = target?.closest<HTMLDivElement>('.cbox-note[data-cbox-id]')
+    if (!cbox || !this.noteMain?.nativeElement.contains(cbox)) return
+    const id = Number(cbox.dataset['cboxId'])
+    if (Number.isFinite(id)) this.zone.run(() => this.cboxBeforeInput(inputEvent, id, cbox))
+  }
+
   updateInputLength(type: InputLengthI) {
-    if (type.title != undefined) this.inputLength.next({ ...this.inputLength.value, title: type.title })
-    if (type.body != undefined) this.inputLength.next({ ...this.inputLength.value, body: type.body })
+    const cur = this.inputLength.value
+    const nextTitle = type.title != undefined ? type.title : cur.title
+    const nextBody = type.body != undefined ? type.body : cur.body
+    if (nextTitle === cur.title && nextBody === cur.body) return
+    this.inputLength.next({ ...cur, title: nextTitle, body: nextBody })
   }
 
 
@@ -5809,12 +5889,15 @@ export class InputComponent implements OnInit {
   ngAfterViewInit() {
     this.autoSaveSubscription = this.autoSaveSubject.pipe(debounceTime(550)).subscribe(generation => {
       // A closed draft's timer must not save the next, still-blank composer.
-      if (generation === this.editorGeneration) this.flushAutosave()
+      if (generation === this.editorGeneration) this.zone.run(() => this.flushAutosave())
     })
     document.addEventListener('visibilitychange', this.visibilitySave)
     window.addEventListener('pagehide', this.flushAutosave)
     void this.bindBackgroundSave()
     this.zone.runOutsideAngular(() => {
+      this.noteMain.nativeElement.addEventListener('input', this.editorInputHandler)
+      this.noteMain.nativeElement.addEventListener('keydown', this.editorKeydownHandler)
+      this.noteMain.nativeElement.addEventListener('beforeinput', this.editorBeforeInputHandler)
       document.addEventListener('selectionchange', this.textSelectionChangeHandler)
       window.addEventListener('resize', this.textSelectionRepositionHandler)
       document.addEventListener('scroll', this.textSelectionRepositionHandler, { capture: true, passive: true })
@@ -5918,15 +6001,24 @@ export class InputComponent implements OnInit {
   private bindKeyboardOffset() {
     const vv = (window as any).visualViewport as VisualViewport | undefined;
     if (!vv) return;
+    let lastOffset = -1;
+    let lastHeight = -1;
+    let lastTop = -1;
     const update = () => {
-      const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      const offset = Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+      const height = Math.round(vv.height);
+      const top = Math.round(vv.offsetTop);
+      if (offset === lastOffset && height === lastHeight && top === lastTop) return;
+      lastOffset = offset; lastHeight = height; lastTop = top;
       document.documentElement.style.setProperty('--keyboard-offset', `${offset}px`);
-      this.hostElement.nativeElement.style.setProperty('--kept-viewport-height', `${vv.height}px`);
-      this.hostElement.nativeElement.style.setProperty('--kept-viewport-offset-top', `${vv.offsetTop}px`);
+      this.hostElement.nativeElement.style.setProperty('--kept-viewport-height', `${height}px`);
+      this.hostElement.nativeElement.style.setProperty('--kept-viewport-offset-top', `${top}px`);
     };
     this.viewportListener = update;
-    vv.addEventListener('resize', update);
-    vv.addEventListener('scroll', update);
+    this.zone.runOutsideAngular(() => {
+      vv.addEventListener('resize', update);
+      vv.addEventListener('scroll', update);
+    });
     update();
   }
 
@@ -6021,6 +6113,9 @@ export class InputComponent implements OnInit {
     this.widgetCreateSubscription?.unsubscribe();
     this.closeMobileComposerSubscription?.unsubscribe();
     this.preferencesSubscription?.unsubscribe();
+    this.noteMain?.nativeElement.removeEventListener('input', this.editorInputHandler);
+    this.noteMain?.nativeElement.removeEventListener('keydown', this.editorKeydownHandler);
+    this.noteMain?.nativeElement.removeEventListener('beforeinput', this.editorBeforeInputHandler);
     document.removeEventListener('selectionchange', this.textSelectionChangeHandler);
     window.removeEventListener('resize', this.textSelectionRepositionHandler);
     document.removeEventListener('scroll', this.textSelectionRepositionHandler, true);

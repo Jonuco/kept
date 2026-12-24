@@ -1133,7 +1133,42 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
     }))
   }
 
-  @HostListener('window:scroll')
+  private readonly outsideKeydownHandler = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      if (event.defaultPrevented) return
+      const isTooltipOpen = !!document.querySelector('[data-is-tooltip-open="true"]')
+      if (this.modalContainer?.nativeElement.style.display === 'block') {
+        if (!isTooltipOpen) this.zone.run(() => this.Shared.saveNote.next(true))
+        return
+      }
+      if (!this.isDesktopKeyboardShortcutView() || isTooltipOpen || this.isTextEntryTarget(event.target)) return
+      if (this.Shared.selectedNoteIds.value.length) this.zone.run(() => this.Shared.clearNoteSelection())
+      return
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (!this.isDesktopKeyboardShortcutView()) return
+      if (event.defaultPrevented || event.repeat || this.keyboardTrashInFlight) return
+      if (!this.Shared.selectedNoteIds.value.length || this.currentPage.trash) return
+      if (this.isTextEntryTarget(event.target)) return
+      this.zone.run(() => { void this.onDeleteKey(event) })
+      return
+    }
+    if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey ||
+      !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
+    const target = event.target as HTMLElement | null
+    if (this.isTextEntryTarget(target) || target?.closest?.('app-input, [role="dialog"], dialog') ||
+      this.selectionDialogOpen()) return
+    event.preventDefault()
+    this.zone.run(() => { void this.selectAllNotes() })
+  }
+
+  private readonly outsideScrollHandler = () => {
+    if (Date.now() < this.suppressScrollPaginationUntil) return
+    if (this.modalContainer?.nativeElement?.style.display === 'block' || this.modalClosing) return
+    const remaining = document.documentElement.scrollHeight - (window.innerHeight + window.scrollY)
+    if (remaining < 900) this.zone.run(() => this.increaseVisibleNoteLimit())
+  }
+
   onWindowScroll() {
     if (Date.now() < this.suppressScrollPaginationUntil) return
     if (this.modalContainer?.nativeElement?.style.display === 'block' || this.modalClosing) return
@@ -1200,7 +1235,6 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
   clickedNoteEl?: HTMLDivElement // needed in setModalStyling()
   private keyboardTrashInFlight = false
 
-  @HostListener('document:keydown', ['$event'])
   onSelectAllKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey ||
       !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
@@ -1261,7 +1295,6 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
     return !target.closest('.note-container, app-input, app-managed-notice-banner, button, a, input, textarea, select, label, [contenteditable="true"], [role="button"], [data-tooltip]')
   }
 
-  @HostListener('document:keydown.escape', ['$event'])
   onEscapeKey(event: Event) {
     if (event.defaultPrevented) return
     const isTooltipOpen = !!document.querySelector('[data-is-tooltip-open="true"]')
@@ -1287,8 +1320,6 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
    * only action left would be permanent deletion, which is too destructive to
    * hang off a bare keypress with no confirmation.
    */
-  @HostListener('document:keydown.delete', ['$event'])
-  @HostListener('document:keydown.backspace', ['$event'])
   async onDeleteKey(event: Event) {
     if (!this.isDesktopKeyboardShortcutView()) return
     if (event.defaultPrevented || (event as KeyboardEvent).repeat || this.keyboardTrashInFlight) return
@@ -3607,6 +3638,10 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
   ngOnInit(): void {
     window.addEventListener('online', this.cardImageRecoveryHandler)
     document.addEventListener('visibilitychange', this.cardImageRecoveryHandler)
+    this.zone.runOutsideAngular(() => {
+      document.addEventListener('keydown', this.outsideKeydownHandler)
+      window.addEventListener('scroll', this.outsideScrollHandler, { passive: true })
+    })
     this.syncCurrentPage(this.router.url)
     window.addEventListener('kept-smart-capture-notes-added', this.smartCaptureNotesAddedHandler)
     this.registerPullToRefresh()
@@ -3828,6 +3863,8 @@ export class NotesComponent implements OnInit, OnDestroy, AfterViewChecked {
     this.marquee.stop()
     window.removeEventListener('online', this.cardImageRecoveryHandler)
     document.removeEventListener('visibilitychange', this.cardImageRecoveryHandler)
+    document.removeEventListener('keydown', this.outsideKeydownHandler)
+    window.removeEventListener('scroll', this.outsideScrollHandler)
     if (this.cardImageRecoveryTimer) clearTimeout(this.cardImageRecoveryTimer)
     if (this.unlockExpiryTimer) clearTimeout(this.unlockExpiryTimer)
     this.onTouchCancel()
