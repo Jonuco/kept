@@ -98,9 +98,36 @@ export class NavbarComponent implements OnInit, OnDestroy {
   }
 
   searchExpanded = false
+  searchDraft = ''
+  private lastSyncedSearchQuery = ''
+  private searchInputTimer?: ReturnType<typeof setTimeout>
+
+  get displaySearchQuery() {
+    if (this.Shared.searchQuery !== this.lastSyncedSearchQuery) {
+      this.lastSyncedSearchQuery = this.Shared.searchQuery
+      this.searchDraft = this.Shared.searchQuery
+    }
+    return this.searchDraft
+  }
 
   updateSearch(event: Event) {
-    this.Shared.setSearchQuery((event.target as HTMLInputElement).value)
+    const value = (event.target as HTMLInputElement).value
+    this.searchDraft = value
+    if (this.searchInputTimer) {
+      clearTimeout(this.searchInputTimer)
+      this.searchInputTimer = undefined
+    }
+    if (!value) {
+      this.lastSyncedSearchQuery = ''
+      this.Shared.setSearchQuery('')
+      return
+    }
+    // Debounce filtering and network search so typing stays responsive on large libraries.
+    this.searchInputTimer = setTimeout(() => {
+      this.searchInputTimer = undefined
+      this.lastSyncedSearchQuery = value
+      this.Shared.setSearchQuery(value)
+    }, 180)
   }
 
   // A pasted link to one of this server's notes becomes its #id, which finds
@@ -119,6 +146,12 @@ export class NavbarComponent implements OnInit, OnDestroy {
   }
 
   clearSearch() {
+    if (this.searchInputTimer) {
+      clearTimeout(this.searchInputTimer)
+      this.searchInputTimer = undefined
+    }
+    this.searchDraft = ''
+    this.lastSyncedSearchQuery = ''
     this.Shared.setSearchQuery('')
   }
 
@@ -132,8 +165,17 @@ export class NavbarComponent implements OnInit, OnDestroy {
     this.searchExpanded = false
   }
 
+  private flushSearchInput() {
+    if (!this.searchInputTimer) return
+    clearTimeout(this.searchInputTimer)
+    this.searchInputTimer = undefined
+    this.lastSyncedSearchQuery = this.searchDraft
+    this.Shared.setSearchQuery(this.searchDraft)
+  }
+
   onSearchKeydown(event: KeyboardEvent) {
     if (event.key === 'Enter') {
+      this.flushSearchInput()
       this.searchInput?.nativeElement.blur()
     }
   }
@@ -723,6 +765,10 @@ export class NavbarComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    if (this.searchInputTimer) {
+      clearTimeout(this.searchInputTimer)
+      this.searchInputTimer = undefined
+    }
     document.removeEventListener('keydown', this.outsideKeydownHandler);
     window.removeEventListener('scroll', this.outsideScrollHandler);
   }
